@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="en" class="h-full">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kalsi Bets Trading Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="/_sdk/data_sdk.js"></script>
+    <script src="/_sdk/element_sdk.js"></script>
+    <style>
+        body {
+            box-sizing: border-box;
+        }
+
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+
+        * {
+            font-family: 'JetBrains Mono', monospace;
+        }
+    </style>
+    <style>
+        @view-transition {
+            navigation: auto;
+        }
+    </style>
+</head>
+
+<body class="h-full">
+    <div id="app" class="w-full h-full overflow-auto"></div>
+    <script>
+        const defaultConfig = {
+            background_color: "#0a0e27",
+            surface_color: "#1a1f3a",
+            text_color: "#e0e7ff",
+            primary_action_color: "#6366f1",
+            secondary_action_color: "#8b5cf6",
+            dashboard_title: "Kalsi Bets Trading Dashboard",
+            table_title: "Trading History",
+            chart_title: "Cumulative Cash Position",
+            font_family: "JetBrains Mono",
+            font_size: 14
+        };
+
+        let trades = [];
+        let currentView = 'main';
+        let selectedSymbol = null;
+        let chartInstance = null;
+        let plChartInstance = null;
+
+        const dataHandler = {
+            onDataChanged(data) {
+                trades = data.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+                renderUI();
+            }
+        };
+
+        async function initializeSDKs() {
+            const dataResult = await window.dataSdk.init(dataHandler);
+            if (!dataResult.isOk) {
+                console.error("Failed to initialize Data SDK");
+                return;
+            }
+
+            if (window.elementSdk) {
+                window.elementSdk.init({
+                    defaultConfig,
+                    onConfigChange: async (config) => {
+                        renderUI();
+                    },
+                    mapToCapabilities: (config) => ({
+                        recolorables: [
+                            {
+                                get: () => config.background_color || defaultConfig.background_color,
+                                set: (value) => {
+                                    config.background_color = value;
+                                    window.elementSdk.setConfig({ background_color: value });
+                                }
+                            },
+                            {
+                                get: () => config.surface_color || defaultConfig.surface_color,
+                                set: (value) => {
+                                    config.surface_color = value;
+                                    window.elementSdk.setConfig({ surface_color: value });
+                                }
+                            },
+                            {
+                                get: () => config.text_color || defaultConfig.text_color,
+                                set: (value) => {
+                                    config.text_color = value;
+                                    window.elementSdk.setConfig({ text_color: value });
+                                }
+                            },
+                            {
+                                get: () => config.primary_action_color || defaultConfig.primary_action_color,
+                                set: (value) => {
+                                    config.primary_action_color = value;
+                                    window.elementSdk.setConfig({ primary_action_color: value });
+                                }
+                            },
+                            {
+                                get: () => config.secondary_action_color || defaultConfig.secondary_action_color,
+                                set: (value) => {
+                                    config.secondary_action_color = value;
+                                    window.elementSdk.setConfig({ secondary_action_color: value });
+                                }
+                            }
+                        ],
+                        borderables: [],
+                        fontEditable: {
+                            get: () => config.font_family || defaultConfig.font_family,
+                            set: (value) => {
+                                config.font_family = value;
+                                window.elementSdk.setConfig({ font_family: value });
+                            }
+                        },
+                        fontSizeable: {
+                            get: () => config.font_size || defaultConfig.font_size,
+                            set: (value) => {
+                                config.font_size = value;
+                                window.elementSdk.setConfig({ font_size: value });
+                            }
+                        }
+                    }),
+                    mapToEditPanelValues: (config) => new Map([
+                        ["dashboard_title", config.dashboard_title || defaultConfig.dashboard_title],
+                        ["table_title", config.table_title || defaultConfig.table_title],
+                        ["chart_title", config.chart_title || defaultConfig.chart_title]
+                    ])
+                });
+            }
+
+            renderUI();
+        }
+
+        function getConfig() {
+            if (window.elementSdk && window.elementSdk.config) {
+                return window.elementSdk.config;
+            }
+            return defaultConfig;
+        }
+
+        function renderUI() {
+            const config = getConfig();
+            const app = document.getElementById('app');
+
+            const customFont = config.font_family || defaultConfig.font_family;
+            const baseSize = config.font_size || defaultConfig.font_size;
+            const backgroundColor = config.background_color || defaultConfig.background_color;
+            const surfaceColor = config.surface_color || defaultConfig.surface_color;
+            const textColor = config.text_color || defaultConfig.text_color;
+            const primaryColor = config.primary_action_color || defaultConfig.primary_action_color;
+            const secondaryColor = config.secondary_action_color || defaultConfig.secondary_action_color;
+
+            app.style.fontFamily = `${customFont}, monospace`;
+            app.style.fontSize = `${baseSize}px`;
+            app.style.backgroundColor = backgroundColor;
+            app.style.color = textColor;
+
+            if (currentView === 'main') {
+                renderMainView(config, baseSize, backgroundColor, surfaceColor, textColor, primaryColor, secondaryColor, customFont);
+            } else if (currentView === 'detail') {
+                renderDetailView(config, baseSize, backgroundColor, surfaceColor, textColor, primaryColor, secondaryColor, customFont);
+            }
+        }
+
+        function renderMainView(config, baseSize, backgroundColor, surfaceColor, textColor, primaryColor, secondaryColor, customFont) {
+            const app = document.getElementById('app');
+
+            const dashboardTitle = config.dashboard_title || defaultConfig.dashboard_title;
+            const tableTitle = config.table_title || defaultConfig.table_title;
+            const chartTitle = config.chart_title || defaultConfig.chart_title;
+
+            app.innerHTML = `
+        <div class="w-full h-full p-8" style="background-color: ${backgroundColor};">
+          <div class="max-w-7xl mx-auto">
+            <h1 class="mb-8 font-bold" style="font-size: ${baseSize * 2}px; color: ${textColor}; font-family: ${customFont}, monospace;">${dashboardTitle}</h1>
+            
+            <div class="mb-8 p-6 rounded-lg" style="background-color: ${surfaceColor};">
+              <h2 class="mb-4 font-semibold" style="font-size: ${baseSize * 1.3}px; color: ${textColor}; font-family: ${customFont}, monospace;">Add New Trade</h2>
+              <form id="trade-form" class="grid grid-cols-2 gap-4">
+                <div>
+                  <label class="block mb-2" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;" for="trade-datetime">Date & Time (optional)</label>
+                  <input type="datetime-local" id="trade-datetime" class="w-full px-3 py-2 rounded" style="background-color: ${backgroundColor}; color: ${textColor}; border: 1px solid ${primaryColor}; font-size: ${baseSize}px; font-family: ${customFont}, monospace;">
+                </div>
+                <div>
+                  <label class="block mb-2" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;" for="symbol">Symbol</label>
+                  <input type="text" id="symbol" required class="w-full px-3 py-2 rounded" style="background-color: ${backgroundColor}; color: ${textColor}; border: 1px solid ${primaryColor}; font-size: ${baseSize}px; font-family: ${customFont}, monospace;">
+                </div>
+                <div>
+                  <label class="block mb-2" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;" for="quantity">Quantity</label>
+                  <input type="number" id="quantity" required class="w-full px-3 py-2 rounded" style="background-color: ${backgroundColor}; color: ${textColor}; border: 1px solid ${primaryColor}; font-size: ${baseSize}px; font-family: ${customFont}, monospace;">
+                </div>
+                <div>
+                  <label class="block mb-2" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;" for="entry-price">Entry Price</label>
+                  <input type="number" step="0.01" id="entry-price" required class="w-full px-3 py-2 rounded" style="background-color: ${backgroundColor}; color: ${textColor}; border: 1px solid ${primaryColor}; font-size: ${baseSize}px; font-family: ${customFont}, monospace;">
+                </div>
+                <div>
+                  <label class="block mb-2" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;" for="exit-price">Exit Price</label>
+                  <input type="number" step="0.01" id="exit-price" required class="w-full px-3 py-2 rounded" style="background-color: ${backgroundColor}; color: ${textColor}; border: 1px solid ${primaryColor}; font-size: ${baseSize}px; font-family: ${customFont}, monospace;">
+                </div>
+                <div class="col-span-2">
+                  <button type="submit" id="submit-btn" class="px-6 py-2 rounded font-semibold transition-all" style="background-color: ${primaryColor}; color: ${textColor}; font-size: ${baseSize}px; font-family: ${customFont}, monospace;">Add Trade</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
+              <div class="p-6 rounded-lg" style="background-color: ${surfaceColor};">
+                <h2 class="mb-4 font-semibold" style="font-size: ${baseSize * 1.3}px; color: ${textColor}; font-family: ${customFont}, monospace;">${chartTitle}</h2>
+                <canvas id="cumulative-chart"></canvas>
+              </div>
+              
+              <div class="p-6 rounded-lg" style="background-color: ${surfaceColor};">
+                <h2 class="mb-4 font-semibold" style="font-size: ${baseSize * 1.3}px; color: ${textColor}; font-family: ${customFont}, monospace;">Summary Stats</h2>
+                <div id="stats" style="font-size: ${baseSize}px; font-family: ${customFont}, monospace;"></div>
+              </div>
+            </div>
+
+            <div class="p-6 rounded-lg" style="background-color: ${surfaceColor};">
+              <h2 class="mb-4 font-semibold" style="font-size: ${baseSize * 1.3}px; color: ${textColor}; font-family: ${customFont}, monospace;">${tableTitle}</h2>
+              <div class="overflow-x-auto">
+                <table class="w-full" id="trades-table">
+                  <thead>
+                    <tr style="border-bottom: 2px solid ${primaryColor};">
+                      <th class="px-4 py-3 text-left font-semibold" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;">Symbol</th>
+                      <th class="px-4 py-3 text-right font-semibold" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;">Quantity</th>
+                      <th class="px-4 py-3 text-right font-semibold" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;">Entry</th>
+                      <th class="px-4 py-3 text-right font-semibold" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;">Exit</th>
+                      <th class="px-4 py-3 text-right font-semibold" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;">P&L</th>
+                      <th class="px-4 py-3 text-right font-semibold" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;">Cumulative</th>
+                      <th class="px-4 py-3 text-center font-semibold" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="trades-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+            const form = document.getElementById('trade-form');
+            form.addEventListener('submit', handleAddTrade);
+
+            renderTable(baseSize, textColor, primaryColor, secondaryColor, customFont);
+            renderChart(baseSize, textColor, primaryColor, customFont);
+            renderStats(baseSize, textColor, customFont);
+        }
+
+        function renderDetailView(config, baseSize, backgroundColor, surfaceColor, textColor, primaryColor, secondaryColor, customFont) {
+            const app = document.getElementById('app');
+
+            const symbolTrades = trades.filter(t => t.symbol === selectedSymbol);
+            const winningTrades = symbolTrades.filter(t => t.pl > 0);
+            const losingTrades = symbolTrades.filter(t => t.pl <= 0);
+            const winRate = symbolTrades.length > 0 ? (winningTrades.length / symbolTrades.length * 100).toFixed(1) : 0;
+
+            app.innerHTML = `
+        <div class="w-full h-full p-8" style="background-color: ${backgroundColor};">
+          <div class="max-w-7xl mx-auto">
+            <button id="back-btn" class="mb-6 px-4 py-2 rounded font-semibold transition-all" style="background-color: ${secondaryColor}; color: ${textColor}; font-size: ${baseSize}px; font-family: ${customFont}, monospace;">← Back to Dashboard</button>
+            
+            <h1 class="mb-8 font-bold" style="font-size: ${baseSize * 2}px; color: ${textColor}; font-family: ${customFont}, monospace;">${selectedSymbol} Analytics</h1>
+            
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
+              <div class="p-6 rounded-lg" style="background-color: ${surfaceColor};">
+                <h2 class="mb-4 font-semibold" style="font-size: ${baseSize * 1.3}px; color: ${textColor}; font-family: ${customFont}, monospace;">Win Rate</h2>
+                <div class="flex items-center justify-center" style="height: 200px;">
+                  <div class="text-center">
+                    <div class="mb-4" style="font-size: ${baseSize * 3}px; font-weight: bold; color: ${primaryColor}; font-family: ${customFont}, monospace;">${winRate}%</div>
+                    <div style="font-size: ${baseSize}px; color: ${textColor}; font-family: ${customFont}, monospace;">
+                      ${winningTrades.length} wins / ${losingTrades.length} losses
+                    </div>
+                  </div>
+                </div>
+                <div class="mt-4">
+                  <div class="flex h-8 rounded overflow-hidden">
+                    <div style="width: ${winRate}%; background-color: ${primaryColor};" title="Winning trades"></div>
+                    <div style="width: ${100 - winRate}%; background-color: ${secondaryColor};" title="Losing trades"></div>
+                  </div>
+                </div>
+              </div>
+              
+              <div class="p-6 rounded-lg" style="background-color: ${surfaceColor};">
+                <h2 class="mb-4 font-semibold" style="font-size: ${baseSize * 1.3}px; color: ${textColor}; font-family: ${customFont}, monospace;">P&L Distribution</h2>
+                <canvas id="pl-chart"></canvas>
+              </div>
+            </div>
+
+            <div class="p-6 rounded-lg" style="background-color: ${surfaceColor};">
+              <h2 class="mb-4 font-semibold" style="font-size: ${baseSize * 1.3}px; color: ${textColor}; font-family: ${customFont}, monospace;">Trade Details</h2>
+              <div class="overflow-x-auto">
+                <table class="w-full">
+                  <thead>
+                    <tr style="border-bottom: 2px solid ${primaryColor};">
+                      <th class="px-4 py-3 text-right font-semibold" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;">Quantity</th>
+                      <th class="px-4 py-3 text-right font-semibold" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;">Entry</th>
+                      <th class="px-4 py-3 text-right font-semibold" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;">Exit</th>
+                      <th class="px-4 py-3 text-right font-semibold" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;">P&L</th>
+                      <th class="px-4 py-3 text-left font-semibold" style="font-size: ${baseSize * 0.9}px; color: ${textColor}; font-family: ${customFont}, monospace;">Date</th>
+                    </tr>
+                  </thead>
+                  <tbody id="symbol-trades-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+
+            document.getElementById('back-btn').addEventListener('click', () => {
+                currentView = 'main';
+                selectedSymbol = null;
+                renderUI();
+            });
+
+            renderSymbolTable(symbolTrades, baseSize, textColor, primaryColor, customFont);
+            renderPLChart(symbolTrades, baseSize, textColor, primaryColor, secondaryColor, customFont);
+        }
+
+        function renderTable(baseSize, textColor, primaryColor, secondaryColor, customFont) {
+            const tbody = document.getElementById('trades-tbody');
+            if (!tbody) return;
+
+            tbody.innerHTML = '';
+
+            let cumulative = 0;
+            trades.forEach(trade => {
+                cumulative += trade.pl;
+                const row = document.createElement('tr');
+                row.style.borderBottom = `1px solid ${primaryColor}30`;
+                row.style.fontFamily = `${customFont}, monospace`;
+
+                const plColor = trade.pl >= 0 ? '#10b981' : '#ef4444';
+
+                row.innerHTML = `
+          <td class="px-4 py-3">
+            <button class="symbol-btn font-semibold hover:opacity-80 transition-opacity" data-symbol="${trade.symbol}" style="color: ${primaryColor}; font-size: ${baseSize}px; font-family: ${customFont}, monospace;">${trade.symbol}</button>
+          </td>
+          <td class="px-4 py-3 text-right" style="color: ${textColor}; font-size: ${baseSize}px;">${trade.quantity}</td>
+          <td class="px-4 py-3 text-right" style="color: ${textColor}; font-size: ${baseSize}px;">$${trade.entry_price.toFixed(2)}</td>
+          <td class="px-4 py-3 text-right" style="color: ${textColor}; font-size: ${baseSize}px;">$${trade.exit_price.toFixed(2)}</td>
+          <td class="px-4 py-3 text-right font-semibold" style="color: ${plColor}; font-size: ${baseSize}px;">$${trade.pl.toFixed(2)}</td>
+          <td class="px-4 py-3 text-right font-semibold" style="color: ${textColor}; font-size: ${baseSize}px;">$${cumulative.toFixed(2)}</td>
+          <td class="px-4 py-3 text-center">
+            <button class="delete-btn px-3 py-1 rounded transition-all" data-trade-id="${trade.__backendId}" style="background-color: ${secondaryColor}; color: ${textColor}; font-size: ${baseSize * 0.85}px; font-family: ${customFont}, monospace;">Delete</button>
+          </td>
+        `;
+                tbody.appendChild(row);
+            });
+
+            document.querySelectorAll('.symbol-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    selectedSymbol = e.target.dataset.symbol;
+                    currentView = 'detail';
+                    renderUI();
+                });
+            });
+
+            document.querySelectorAll('.delete-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => handleDeleteTrade(e.target.dataset.tradeId));
+            });
+        }
+
+        function renderSymbolTable(symbolTrades, baseSize, textColor, primaryColor, customFont) {
+            const tbody = document.getElementById('symbol-trades-tbody');
+            if (!tbody) return;
+
+            tbody.innerHTML = '';
+
+            symbolTrades.forEach(trade => {
+                const row = document.createElement('tr');
+                row.style.borderBottom = `1px solid ${primaryColor}30`;
+                row.style.fontFamily = `${customFont}, monospace`;
+
+                const plColor = trade.pl >= 0 ? '#10b981' : '#ef4444';
+                const date = new Date(trade.timestamp).toLocaleDateString();
+
+                row.innerHTML = `
+          <td class="px-4 py-3 text-right" style="color: ${textColor}; font-size: ${baseSize}px;">${trade.quantity}</td>
+          <td class="px-4 py-3 text-right" style="color: ${textColor}; font-size: ${baseSize}px;">$${trade.entry_price.toFixed(2)}</td>
+          <td class="px-4 py-3 text-right" style="color: ${textColor}; font-size: ${baseSize}px;">$${trade.exit_price.toFixed(2)}</td>
+          <td class="px-4 py-3 text-right font-semibold" style="color: ${plColor}; font-size: ${baseSize}px;">$${trade.pl.toFixed(2)}</td>
+          <td class="px-4 py-3" style="color: ${textColor}; font-size: ${baseSize}px;">${date}</td>
+        `;
+                tbody.appendChild(row);
+            });
+        }
+
+        function renderChart(baseSize, textColor, primaryColor, customFont) {
+            const canvas = document.getElementById('cumulative-chart');
+            if (!canvas) return;
+
+            if (chartInstance) {
+                chartInstance.destroy();
+            }
+
+            const cumulativeData = [];
+            const dateLabels = [];
+            let cumulative = 0;
+
+            trades.forEach(trade => {
+                cumulative += trade.pl;
+                cumulativeData.push(cumulative);
+
+                const date = new Date(trade.timestamp);
+                const formattedDate = date.toLocaleDateString('en-US', {
+                    month: 'short',
+                    day: 'numeric',
+                    year: '2-digit'
+                });
+                dateLabels.push(formattedDate);
+            });
+
+            const ctx = canvas.getContext('2d');
+            chartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: dateLabels,
+                    datasets: [{
+                        label: 'Cumulative P&L',
+                        data: cumulativeData,
+                        borderColor: primaryColor,
+                        backgroundColor: `${primaryColor}20`,
+                        fill: true,
+                        tension: 0.3
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: true,
+                    plugins: {
+                        legend: {
+                            labels: {
+                                color: textColor,
+                                font: {
+                                    family: customFont,
+                                    size: baseSize * 0.9
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        y: {
+                            ticks: {
+                                color: textColor,
+                                font: {
+                                    family: customFont,
+                                    size: baseSize * 0.85
+                                }
+                            },
+                            grid: {
+                                color: `${textColor}20`
+                            }
+                        },
+                        x: {
+                            ticks: {
+                                color: textColor,
+                                font: {
+                                    family: customFont,
+                                    size: baseSize * 0.85
+                                },
+                                maxRotation: 45,
+                                minRotation: 45
+                            },
+                            grid: {
+                                color: `${textColor}20`
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        function renderPLChart(symbolTrades, baseSize, textColor, primaryColor, secondaryColor, customFont) {
+            const canvas = document.getElementById('pl-chart');
+            if (!canvas) return;
+
+            if (plChartInstance) {
+                plChartInstance.destroy();
+            }
+
+            const plValues = symbolTrades.map(t => t.pl);
+            const bins = 10;
+            const min = Math.min(...plValues);
+            const max = Math.max(...plValues);
+            const binSize = (max - min) / bins;
+
+            const histogram = new Array(bins).fill(0);
+            const binLabels = [];
+
+            for (let i = 0; i < bins; i++) {
+                const binStart = min + (i * binSize);
+                const binEnd = binStart + binSize;
+                binLabels.push(`$${binStart.toFixed(0)}`);
+
+                plValues.forEach(val => {
+                    if (val >= binStart && val < binEnd) {
+                        histogram[i]++;
+                    }
+                });
+            }
+
+            const ctx = canvas.getContext('2d');
+            plChartInstance = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: binLabels,
+                    datasets: [{
+                        label: 'Number of Trades',
+                        data: histogram,
+                        backgroundColor: primaryColor,
+                        borderColor: secondaryColor,
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: true,
+                    plugins: {
+                        legend: {
+                            labels: {
+                                color: textColor,
+                                font: {
+                                    family: customFont,
+                                    size: baseSize * 0.9
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        y: {
+                            ticks: {
+                                color: textColor,
+                                font: {
+                                    family: customFont,
+                                    size: baseSize * 0.85
+                                }
+                            },
+                            grid: {
+                                color: `${textColor}20`
+                            }
+                        },
+                        x: {
+                            ticks: {
+                                color: textColor,
+                                font: {
+                                    family: customFont,
+                                    size: baseSize * 0.85
+                                }
+                            },
+                            grid: {
+                                color: `${textColor}20`
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        function renderStats(baseSize, textColor, customFont) {
+            const statsDiv = document.getElementById('stats');
+            if (!statsDiv) return;
+
+            if (trades.length === 0) {
+                statsDiv.innerHTML = `<p style="color: ${textColor}; font-family: ${customFont}, monospace;">No trades yet. Add your first trade to see statistics.</p>`;
+                return;
+            }
+
+            const totalPL = trades.reduce((sum, t) => sum + t.pl, 0);
+            const avgPL = totalPL / trades.length;
+            const winningTrades = trades.filter(t => t.pl > 0);
+            const winRate = (winningTrades.length / trades.length * 100).toFixed(1);
+
+            statsDiv.innerHTML = `
+        <div class="space-y-3">
+          <div class="flex justify-between">
+            <span style="color: ${textColor}; font-family: ${customFont}, monospace;">Total Trades:</span>
+            <span class="font-semibold" style="color: ${textColor}; font-family: ${customFont}, monospace;">${trades.length}</span>
+          </div>
+          <div class="flex justify-between">
+            <span style="color: ${textColor}; font-family: ${customFont}, monospace;">Total P&L:</span>
+            <span class="font-semibold" style="color: ${totalPL >= 0 ? '#10b981' : '#ef4444'}; font-family: ${customFont}, monospace;">$${totalPL.toFixed(2)}</span>
+          </div>
+          <div class="flex justify-between">
+            <span style="color: ${textColor}; font-family: ${customFont}, monospace;">Average P&L:</span>
+            <span class="font-semibold" style="color: ${avgPL >= 0 ? '#10b981' : '#ef4444'}; font-family: ${customFont}, monospace;">$${avgPL.toFixed(2)}</span>
+          </div>
+          <div class="flex justify-between">
+            <span style="color: ${textColor}; font-family: ${customFont}, monospace;">Win Rate:</span>
+            <span class="font-semibold" style="color: ${textColor}; font-family: ${customFont}, monospace;">${winRate}%</span>
+          </div>
+        </div>
+      `;
+        }
+
+        async function handleAddTrade(e) {
+            e.preventDefault();
+
+            if (trades.length >= 999) {
+                showMessage("Maximum limit of 999 trades reached. Please delete some trades first.", true);
+                return;
+            }
+
+            const submitBtn = document.getElementById('submit-btn');
+            const originalText = submitBtn.textContent;
+            submitBtn.textContent = 'Adding...';
+            submitBtn.disabled = true;
+
+            const tradeDatetime = document.getElementById('trade-datetime').value;
+            const symbol = document.getElementById('symbol').value.toUpperCase();
+            const quantity = parseFloat(document.getElementById('quantity').value);
+            const entryPrice = parseFloat(document.getElementById('entry-price').value);
+            const exitPrice = parseFloat(document.getElementById('exit-price').value);
+
+            const pl = (exitPrice - entryPrice) * quantity;
+            const timestamp = tradeDatetime ? new Date(tradeDatetime).toISOString() : new Date().toISOString();
+
+            const result = await window.dataSdk.create({
+                id: `trade_${Date.now()}`,
+                symbol,
+                quantity,
+                entry_price: entryPrice,
+                exit_price: exitPrice,
+                pl,
+                timestamp
+            });
+
+            submitBtn.textContent = originalText;
+            submitBtn.disabled = false;
+
+            if (result.isOk) {
+                e.target.reset();
+            } else {
+                showMessage("Failed to add trade. Please try again.", true);
+            }
+        }
+
+        async function handleDeleteTrade(tradeId) {
+            const trade = trades.find(t => t.__backendId === tradeId);
+            if (!trade) return;
+
+            const result = await window.dataSdk.delete(trade);
+
+            if (!result.isOk) {
+                showMessage("Failed to delete trade. Please try again.", true);
+            }
+        }
+
+        function showMessage(text, isError = false) {
+            const config = getConfig();
+            const baseSize = config.font_size || defaultConfig.font_size;
+            const textColor = config.text_color || defaultConfig.text_color;
+            const surfaceColor = config.surface_color || defaultConfig.surface_color;
+            const customFont = config.font_family || defaultConfig.font_family;
+
+            const message = document.createElement('div');
+            message.textContent = text;
+            message.style.cssText = `
+        position: fixed;
+        top: 20px;
+        right: 20px;
+        padding: 16px 24px;
+        background-color: ${isError ? '#ef4444' : surfaceColor};
+        color: ${textColor};
+        border-radius: 8px;
+        font-size: ${baseSize}px;
+        font-family: ${customFont}, monospace;
+        z-index: 1000;
+        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+      `;
+            document.body.appendChild(message);
+
+            setTimeout(() => {
+                message.remove();
+            }, 3000);
+        }
+
+        initializeSDKs();
+    </script>
+    <script>(function () { function c() { var b = a.contentDocument || a.contentWindow.document; if (b) { var d = b.createElement('script'); d.innerHTML = "window.__CF$cv$params={r:'9bf6c1e36501431a',t:'MTc2ODY2MjM5NS4wMDAwMDA='};var a=document.createElement('script');a.nonce='';a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);"; b.getElementsByTagName('head')[0].appendChild(d) } } if (document.body) { var a = document.createElement('iframe'); a.height = 1; a.width = 1; a.style.position = 'absolute'; a.style.top = 0; a.style.left = 0; a.style.border = 'none'; a.style.visibility = 'hidden'; document.body.appendChild(a); if ('loading' !== document.readyState) c(); else if (window.addEventListener) document.addEventListener('DOMContentLoaded', c); else { var e = document.onreadystatechange || function () { }; document.onreadystatechange = function (b) { e(b); 'loading' !== document.readyState && (document.onreadystatechange = e, c()) } } } })();</script>
+</body>
+
+</html>
