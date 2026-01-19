@@ -1,8 +1,67 @@
-import { require, getTransactionService } from './utils.js';
+import { require, getTransactionService, resetTransactionService } from './utils.js';
 import { getOrCreateSecurity } from './security.js';
 import { ensurePortfolio } from './portfolio.js';
 import pkg from '@fintekkers/ledger-models/node/fintekkers/models/position/position_status_pb.js';
 const { PositionStatusProto } = pkg;
+
+/**
+ * Get all transactions for a portfolio
+ * @param portfolioName - The name of the portfolio to filter by
+ * @param maxResults - Maximum number of results to return (default: 1000)
+ * @returns Array of Transaction objects
+ */
+export async function getTransactionsByPortfolio(
+    portfolioName: string,
+    maxResults: number = 1000
+): Promise<any[]> {
+    try {
+        const { PositionFilter } = require('@fintekkers/ledger-models/node/wrappers/models/position/positionfilter');
+        const { FieldProto } = require('@fintekkers/ledger-models/node/fintekkers/models/position/field_pb');
+        const { ZonedDateTime } = require('@fintekkers/ledger-models/node/wrappers/models/utils/datetime');
+
+        const service = getTransactionService();
+        const now = ZonedDateTime.now();
+
+        // Ensure portfolio exists first
+        const portfolio = await ensurePortfolio(portfolioName);
+        if (!portfolio || !portfolio.proto) {
+            console.warn(`Portfolio not found: ${portfolioName}`);
+            return [];
+        }
+
+        // Create position filter to search by portfolio
+        const filter = new PositionFilter();
+        filter.addEqualsFilter(FieldProto.PORTFOLIO_NAME, portfolioName);
+
+        // Search for transactions with timeout to prevent hanging
+        try {
+            const searchPromise = service.searchTransaction(now.toProto(), filter, maxResults);
+            const timeoutPromise = new Promise((_, reject) => {
+                setTimeout(() => {
+                    // Reset service instance on timeout to clear any stuck connections
+                    resetTransactionService();
+                    reject(new Error('Transaction search timeout after 10 seconds'));
+                }, 10000); // Reduced to 10 seconds
+            });
+
+            const transactions = await Promise.race([searchPromise, timeoutPromise]) as any[];
+            return transactions || [];
+        } catch (error: any) {
+            // If it's a timeout or connection error, reset service and return empty array
+            if (error.message?.includes('timeout') || error.code === 14 || error.code === 2) {
+                console.warn(`Transaction search failed or timed out for portfolio ${portfolioName}:`, error.message);
+                resetTransactionService(); // Reset to clear stuck connections
+                return [];
+            }
+            // Reset service on any error to prevent connection issues
+            resetTransactionService();
+            throw error;
+        }
+    } catch (error) {
+        console.error(`Failed to get transactions for portfolio ${portfolioName}:`, error);
+        throw error;
+    }
+}
 
 export async function uploadTrade(trade: any): Promise<{ isOk: boolean; response?: any; error?: any }> {
     try {

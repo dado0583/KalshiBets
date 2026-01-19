@@ -22,14 +22,17 @@
 
     // State
     let config = $state({ ...defaultConfig });
-    let trades = $state<any[]>([]);
+    let trades = $state<any[]>(data.trades || []);
     let currentView = $state("main"); // 'main' | 'detail'
     let selectedSymbol = $state<string | null>(null);
 
-    // Update title from server data if available
+    // Update title and trades from server data if available
     $effect(() => {
         if (data.portfolioName) {
             config.dashboard_title = `Dashboard: ${data.portfolioName}`;
+        }
+        if (data.trades) {
+            trades = data.trades;
         }
     });
 
@@ -254,9 +257,9 @@
         });
     }
 
-    // Handle form submission result
+    // Handle form submission result (fallback for non-enhanced submissions)
     $effect(() => {
-        if (form) {
+        if (form && !isSubmitting) {
             if (form.success) {
                 // Trade successfully added via server action
                 tradeForm = {
@@ -266,10 +269,9 @@
                     entry_price: "",
                     exit_price: "",
                 };
-                // showMessage("Trade added successfully!", false);
 
                 // If dataSdk is available, it will update trades via callback
-                // Otherwise, we might need to refresh or update local state
+                // Otherwise, update local state
                 if (!(window as any).dataSdk && form.trade) {
                     trades = [
                         ...trades,
@@ -396,9 +398,42 @@
                             return;
                         }
                         isSubmitting = true;
-                        return async ({ result, update }) => {
+                        return async ({ result }) => {
                             isSubmitting = false;
-                            await update();
+                            // Don't call update() - it triggers page data reload which hangs
+                            // Instead, handle the result client-side
+                            if (result.type === "success") {
+                                const data = result.data as any;
+                                if (data?.trade) {
+                                    // Add trade to local state
+                                    trades = [
+                                        ...trades,
+                                        {
+                                            ...data.trade,
+                                            __backendId: data.trade.id,
+                                        },
+                                    ];
+                                    // Clear form
+                                    tradeForm = {
+                                        datetime: "",
+                                        symbol: "",
+                                        quantity: "",
+                                        entry_price: "",
+                                        exit_price: "",
+                                    };
+                                    showMessage(
+                                        "Trade added successfully!",
+                                        false,
+                                    );
+                                }
+                            } else if (result.type === "failure") {
+                                const data = result.data as any;
+                                showMessage(
+                                    (data?.error as string) ||
+                                        "Failed to add trade",
+                                    true,
+                                );
+                            }
                         };
                     }}
                     class="grid grid-cols-2 gap-4"

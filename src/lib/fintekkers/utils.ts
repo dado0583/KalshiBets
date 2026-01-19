@@ -21,6 +21,11 @@ export function getTransactionService() {
     return transactionService;
 }
 
+export function resetTransactionService() {
+    transactionService = null;
+    console.log('TransactionService instance reset');
+}
+
 export function getPortfolioService() {
     if (!portfolioService) {
         const { PortfolioService } = require('@fintekkers/ledger-models/node/wrappers/services/portfolio-service/PortfolioService');

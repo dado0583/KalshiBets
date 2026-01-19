@@ -7,7 +7,7 @@
  * - Security functions: ./fintekkers/security
  */
 
-export { uploadTrade } from './fintekkers/transaction.js';
+export { uploadTrade, getTransactionsByPortfolio } from './fintekkers/transaction.js';
 export { ensurePortfolio } from './fintekkers/portfolio.js';
 export { getSecurityByIdentifier, ensureSecurity, getOrCreateSecurity } from './fintekkers/security.js';
 
